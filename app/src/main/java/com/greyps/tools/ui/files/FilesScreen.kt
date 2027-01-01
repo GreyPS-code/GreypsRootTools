@@ -98,7 +98,7 @@ fun FilesScreen() {
             FileSortMode.EXT -> compareBy<FileEntry> { it.name.substringAfterLast(".", "").lowercase() }
                 .thenBy { it.name.lowercase() }
         }
-        val finalComp = if (sortDesc) comparator.reversed() else comparator
+        val finalComp = if (sortDesc) Comparator { a, b -> comparator.compare(b, a) } else comparator
         return filtered.sortedWith(compareByDescending<FileEntry> { it.isDir }.then(finalComp))
     }
 
