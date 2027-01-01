@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.greyps.tools"
-        minSdk = 26
+        minSdk = 23
         targetSdk = 35
         versionCode = 3
         versionName = "2.1.0"
