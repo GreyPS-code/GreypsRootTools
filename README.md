@@ -3,7 +3,6 @@
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
 [![Language](https://img.shields.io/badge/Language-Kotlin-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![UI](https://img.shields.io/badge/UI-Jetpack%20Compose%20%7C%20Material%203-4285F4)](https://developer.android.com/compose)
-[![Version](https://img.shields.io/badge/Version-2.1.0-blue)]()
 
 **GreypsRootTools** 是一款基于 Kotlin + Jetpack Compose 构建的轻量级、零冗余依赖的 Android Root 全能系统工具箱。
 
