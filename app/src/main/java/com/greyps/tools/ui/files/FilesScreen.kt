@@ -51,9 +51,8 @@ fun FilesScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // MT 风格默认开启双栏
     var dualPane by remember { mutableStateOf(true) }
-    var activePane by remember { mutableIntStateOf(0) } // 0 = 左, 1 = 右
+    var activePane by remember { mutableIntStateOf(0) }
     var showHidden by remember { mutableStateOf(true) }
     var sortMode by remember { mutableStateOf(FileSortMode.NAME) }
     var sortDesc by remember { mutableStateOf(false) }
@@ -63,13 +62,11 @@ fun FilesScreen() {
     var leftEntries by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var rightEntries by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
 
-    // 多选状态
     var leftSelected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var rightSelected by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
-    // 弹窗状态
     var selectedEntry by remember { mutableStateOf<FileEntry?>(null) }
     var showNewDialog by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
@@ -98,24 +95,43 @@ fun FilesScreen() {
             FileSortMode.EXT -> compareBy<FileEntry> { it.name.substringAfterLast(".", "").lowercase() }
                 .thenBy { it.name.lowercase() }
         }
+        // API 23 (Android 6.0) safe reverse comparator
         val finalComp = if (sortDesc) Comparator { a, b -> comparator.compare(b, a) } else comparator
         return filtered.sortedWith(compareByDescending<FileEntry> { it.isDir }.then(finalComp))
     }
 
     fun parseLsOutput(parentPath: String, lines: List<String>): List<FileEntry> {
         return lines.mapNotNull { line ->
-            if (line.startsWith("total ") || line.isBlank()) return@mapNotNull null
-            val parts = line.trim().split(Regex("\\s+"), limit = 8)
-            if (parts.size < 8) return@mapNotNull null
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("total ")) return@mapNotNull null
+
+            val parts = trimmed.split(Regex("\\s+"))
+            if (parts.size < 6) return@mapNotNull null
+
             val perms = parts[0]
-            val owner = "${parts[2]}:${parts[3]}"
-            val sizeLong = parts[4].toLongOrNull() ?: 0L
-            val date = "${parts[5]} ${parts[6]}"
-            val rawName = parts.last()
+            if (perms.length < 10) return@mapNotNull null
+
+            val isDir = perms.startsWith("d")
+
+            // 锚定 YYYY-MM-DD 日期列，兼容 Android 6.0 toolbox 与新版 toybox
+            val dateIdx = parts.indexOfFirst { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+            if (dateIdx == -1 || dateIdx + 2 >= parts.size) return@mapNotNull null
+
+            val owner = if (dateIdx >= 3) "${parts[dateIdx - 2]}:${parts[dateIdx - 1]}"
+            else "${parts.getOrElse(1) { "?" }}:${parts.getOrElse(2) { "?" }}"
+
+            val sizeLong = if (dateIdx >= 1) parts[dateIdx - 1].toLongOrNull() ?: 0L else 0L
+            val date = "${parts[dateIdx]} ${parts[dateIdx + 1]}"
+
+            val rawName = parts.subList(dateIdx + 2, parts.size).joinToString(" ")
             val name = rawName.substringBefore(" -> ")
             val linkTarget = if (rawName.contains(" -> ")) rawName.substringAfter(" -> ") else null
-            if (name == "." || name == "..") return@mapNotNull null
-            val fullPath = if (parentPath == "/") "/$name" else "$parentPath/$name"
+
+            if (name == "." || name == ".." || name.isBlank()) return@mapNotNull null
+
+            val cleanParent = parentPath.trimEnd('/').ifEmpty { "" }
+            val fullPath = "$cleanParent/$name"
+
             FileEntry(
                 name = name,
                 fullPath = fullPath,
@@ -124,7 +140,7 @@ fun FilesScreen() {
                 sizeRaw = sizeLong,
                 sizeText = formatSize(sizeLong),
                 date = date,
-                isDir = perms.startsWith("d"),
+                isDir = isDir,
                 linkTarget = linkTarget
             )
         }
@@ -133,8 +149,8 @@ fun FilesScreen() {
     fun loadPane(pane: Int, path: String) {
         scope.launch {
             statusMessage = null
-            val safePath = path.replace("\"", "\\\"")
-            val res = RootShell.exec("ls -la \"$safePath\"", asRoot = true)
+            val safePath = path.trimEnd('/').ifEmpty { "/" }.replace("\"", "\\\"")
+            val res = RootShell.exec("ls -la \"$safePath/\"", asRoot = true)
             if (res.isSuccess) {
                 val parsed = parseLsOutput(path, res.stdout)
                 if (pane == 0) {
@@ -175,7 +191,6 @@ fun FilesScreen() {
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // 顶部 MT 风格工具栏
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -187,7 +202,6 @@ fun FilesScreen() {
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(start = 6.dp).weight(1f)
             )
-            // 同步另一栏
             if (dualPane) {
                 IconButton(onClick = {
                     val other = if (activePane == 0) 1 else 0
@@ -196,7 +210,6 @@ fun FilesScreen() {
                     Icon(Icons.Rounded.SyncAlt, contentDescription = "同步到另一栏", modifier = Modifier.size(20.dp))
                 }
             }
-            // 排序菜单
             Box {
                 IconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Rounded.Sort, contentDescription = "排序", modifier = Modifier.size(20.dp))
@@ -221,7 +234,6 @@ fun FilesScreen() {
                     )
                 }
             }
-            // 空间分析
             IconButton(onClick = {
                 scope.launch {
                     val res = RootShell.exec("du -sh \"$currentActivePath\"/* 2>/dev/null | sort -hr | head -n 30", true)
@@ -230,7 +242,6 @@ fun FilesScreen() {
             }, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Rounded.PieChart, contentDescription = "空间分析", modifier = Modifier.size(20.dp))
             }
-            // 挂载读写
             IconButton(onClick = {
                 scope.launch {
                     val res = RootShell.exec("mount -o remount,rw \"$currentActivePath\"", true)
@@ -239,15 +250,12 @@ fun FilesScreen() {
             }, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Rounded.LockOpen, contentDescription = "挂载读写", modifier = Modifier.size(20.dp))
             }
-            // 搜索
             IconButton(onClick = { showSearchDialog = true }, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Rounded.Search, contentDescription = "搜索", modifier = Modifier.size(20.dp))
             }
-            // 新建
             IconButton(onClick = { showNewDialog = true }, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Rounded.CreateNewFolder, contentDescription = "新建", modifier = Modifier.size(20.dp))
             }
-            // 单/双栏切换
             IconButton(onClick = {
                 dualPane = !dualPane
                 if (dualPane) loadPane(1, rightPath)
@@ -258,13 +266,11 @@ fun FilesScreen() {
                     modifier = Modifier.size(20.dp)
                 )
             }
-            // 刷新
             IconButton(onClick = { refreshBoth() }, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Rounded.Refresh, contentDescription = "刷新", modifier = Modifier.size(20.dp))
             }
         }
 
-        // 书签/快捷路径栏
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -286,7 +292,6 @@ fun FilesScreen() {
 
         HorizontalDivider()
 
-        // 主双栏区域
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
             FilePane(
                 modifier = Modifier
@@ -354,7 +359,6 @@ fun FilesScreen() {
             }
         }
 
-        // 多选批量操作底栏
         if (isMultiSelect) {
             HorizontalDivider()
             Row(
@@ -400,12 +404,10 @@ fun FilesScreen() {
                     }
                 }) { Text("打包ZIP") }
                 TextButton(onClick = {
-                    val entriesToMod = activeEntries.filter { it.fullPath in activeSelectedSet }
-                    permEntries = entriesToMod
+                    permEntries = activeEntries.filter { it.fullPath in activeSelectedSet }
                 }) { Text("权限") }
                 TextButton(onClick = {
-                    val entriesToDel = activeEntries.filter { it.fullPath in activeSelectedSet }
-                    deleteEntries = entriesToDel
+                    deleteEntries = activeEntries.filter { it.fullPath in activeSelectedSet }
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
                 TextButton(onClick = {
                     if (activePane == 0) leftSelected = emptySet() else rightSelected = emptySet()
@@ -414,7 +416,6 @@ fun FilesScreen() {
         }
     }
 
-    // 单文件操作菜单
     selectedEntry?.let { entry ->
         AlertDialog(
             onDismissRequest = { selectedEntry = null },
@@ -547,7 +548,6 @@ fun FilesScreen() {
         )
     }
 
-    // 批量/单个权限修改
     permEntries?.let { targets ->
         var mode by remember { mutableStateOf("755") }
         var owner by remember { mutableStateOf(targets.firstOrNull()?.owner ?: "") }
@@ -590,7 +590,6 @@ fun FilesScreen() {
         )
     }
 
-    // 文本编辑器
     editingEntry?.let { entry ->
         AlertDialog(
             onDismissRequest = { editingEntry = null },
@@ -619,7 +618,6 @@ fun FilesScreen() {
         )
     }
 
-    // 搜索对话框（支持按文件名或文件内容 grep）
     if (showSearchDialog) {
         var keyword by remember { mutableStateOf("") }
         var searchContent by remember { mutableStateOf(false) }
